@@ -75,7 +75,7 @@ func (ev *EnvelopeVerifier) VerifyAndDecode(ctx context.Context, e *Envelope) ([
 				}
 			}
 
-			if s.KeyID != "" && keyID != "" && err == nil && s.KeyID != keyID {
+			if s.KeyID != "" && keyID != "" && s.KeyID != keyID {
 				continue
 			}
 
