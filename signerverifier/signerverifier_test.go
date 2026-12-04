@@ -30,6 +30,12 @@ var ecdsaPrivateKey []byte
 //go:embed test-data/ecdsa-test-key-pem.pub
 var ecdsaPublicKey []byte
 
+//go:embed test-data/mldsa-test-key.pem
+var mldsaPrivateKey []byte
+
+//go:embed test-data/mldsa-test-key.pub
+var mldsaPublicKey []byte
+
 func TestLoadKey(t *testing.T) {
 	// RSA expected values
 	expectedRSAPrivateKey := strings.TrimSpace(strings.ReplaceAll(string(rsaPrivateKey), "\r\n", "\n"))
@@ -46,6 +52,11 @@ func TestLoadKey(t *testing.T) {
 	expectedECDSAPrivateKey := strings.TrimSpace(strings.ReplaceAll(string(ecdsaPrivateKey), "\r\n", "\n"))
 	expectedECDSAPublicKey := strings.TrimSpace(strings.ReplaceAll(string(ecdsaPublicKey), "\r\n", "\n"))
 	expectedECDSAKeyID := "98adf38602c48c5479e9a991ee3f8cbf541ee4f985e00f7a5fc4148d9a45b704"
+
+	// ML-DSA expected values
+	expectedMLDSAPrivateKey := strings.TrimSpace(strings.ReplaceAll(string(mldsaPrivateKey), "\r\n", "\n"))
+	expectedMLDSAPublicKey := strings.TrimSpace(strings.ReplaceAll(string(mldsaPublicKey), "\r\n", "\n"))
+	expectedMLDSAKeyID := "d458a1be38a7f5edec69960bbd0ea32f850c11316aafe8cb00ad50616946abc0"
 
 	tests := map[string]struct {
 		keyBytes           []byte
@@ -110,6 +121,22 @@ func TestLoadKey(t *testing.T) {
 			expectedKeyID:      expectedECDSAKeyID,
 			expectedKeyType:    ECDSAKeyType,
 			expectedScheme:     ECDSAKeyScheme,
+		},
+		"ML-DSA private key": {
+			keyBytes:           mldsaPrivateKey,
+			expectedPrivateKey: expectedMLDSAPrivateKey,
+			expectedPublicKey:  expectedMLDSAPublicKey,
+			expectedKeyID:      expectedMLDSAKeyID,
+			expectedKeyType:    MLDSAKeyType,
+			expectedScheme:     MLDSAKeyScheme,
+		},
+		"ML-DSA public key": {
+			keyBytes:           mldsaPublicKey,
+			expectedPrivateKey: "",
+			expectedPublicKey:  expectedMLDSAPublicKey,
+			expectedKeyID:      expectedMLDSAKeyID,
+			expectedKeyType:    MLDSAKeyType,
+			expectedScheme:     MLDSAKeyScheme,
 		},
 	}
 
