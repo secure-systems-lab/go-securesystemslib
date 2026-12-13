@@ -1,10 +1,15 @@
 package dsse
 
 import (
+	"bytes"
 	"context"
 	"crypto"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -263,6 +268,149 @@ func TestVerifyNoMatch(t *testing.T) {
 
 	_, err = verifier.Verify(t.Context(), env)
 	assert.NotNil(t, err, "expected error")
+}
+
+// ed25519SignerVerifier is a real Ed25519 signer/verifier with a fixed key ID.
+type ed25519SignerVerifier struct {
+	priv ed25519.PrivateKey
+	pub  ed25519.PublicKey
+}
+
+func newED25519SignerVerifier(tb testing.TB) *ed25519SignerVerifier {
+	tb.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return &ed25519SignerVerifier{priv: priv, pub: pub}
+}
+
+func (e *ed25519SignerVerifier) Sign(_ context.Context, data []byte) ([]byte, error) {
+	return ed25519.Sign(e.priv, data), nil
+}
+
+func (e *ed25519SignerVerifier) Verify(_ context.Context, data, sig []byte) error {
+	if !ed25519.Verify(e.pub, data, sig) {
+		return errVerify
+	}
+	return nil
+}
+
+func (e *ed25519SignerVerifier) KeyID() (string, error) {
+	return "ed25519-test-key", nil
+}
+
+func (e *ed25519SignerVerifier) Public() crypto.PublicKey {
+	return e.pub
+}
+
+func BenchmarkEnvelopeVerifierVerify(b *testing.B) {
+	const payloadType = "application/vnd.in-toto+json"
+	for _, size := range []int{1 << 10, 64 << 10, 1 << 20} {
+		b.Run(fmt.Sprintf("payload=%dKiB", size>>10), func(b *testing.B) {
+			sv := newED25519SignerVerifier(b)
+			payload := make([]byte, size)
+			if _, err := rand.Read(payload); err != nil {
+				b.Fatal(err)
+			}
+			es, err := NewEnvelopeSigner(sv)
+			if err != nil {
+				b.Fatal(err)
+			}
+			env, err := es.SignPayload(b.Context(), payloadType, payload)
+			if err != nil {
+				b.Fatal(err)
+			}
+			ev, err := NewEnvelopeVerifier(sv)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.SetBytes(int64(size))
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := ev.Verify(b.Context(), env); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestDecodePAE(t *testing.T) {
+	payloadTypes := []string{"", "http://example.com/HelloWorld", string(make([]byte, 300))}
+	sizes := []int{0, 1, 2, 3, 4, 1000, 1 << 16}
+	payloads := make([][]byte, 0, len(sizes)+2)
+	for _, n := range sizes {
+		p := make([]byte, n)
+		_, err := rand.Read(p)
+		assert.Nil(t, err)
+		payloads = append(payloads, p)
+	}
+	// {0xfb, 0xff} encodes to "+/8=" (std) and "-_8=" (url). With the
+	// {1, 2, 3} prefix ("AQID"), standard decoding of the URL form writes 3
+	// bytes before failing, so the URL fallback must overwrite a partial result.
+	payloads = append(payloads, []byte{0xfb, 0xff}, []byte{1, 2, 3, 0xfb, 0xff})
+
+	for _, pt := range payloadTypes {
+		for _, p := range payloads {
+			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding} {
+				pae, body, err := decodePAE(pt, enc.EncodeToString(p))
+				assert.Nil(t, err)
+				assert.Equal(t, PAE(pt, p), pae)
+				assert.Equal(t, p, body)
+			}
+		}
+	}
+
+	_, _, err := decodePAE("type", "not base 64")
+	assert.ErrorIs(t, err, errB64Decode)
+}
+
+func FuzzDecodePAE(f *testing.F) {
+	seeds := []struct{ payloadType, payload string }{
+		{"", ""},
+		{"http://example.com/HelloWorld", "aGVsbG8gd29ybGQ="},
+		{"t", "aGVsbG8gd29ybGQ"},          // unpadded
+		{"t", "AQID-_8="},                 // URL alphabet
+		{"t", "AQID+/8="},                 // std alphabet
+		{"t", "AQID+_8="},                 // mixed alphabets
+		{"t", "aGVs\r\nbG8g\nd29y\rbGQ="}, // embedded newlines
+		{"t", "\r\n\r\n"},
+		{"t", "AAAAA"},
+		{"t", "===="},
+		{"t", "!@#$"},
+		{strings.Repeat("x", 1<<12), "AA=="},
+		{"\x00\xff", "AA==\n"},
+	}
+	for _, s := range seeds {
+		f.Add(s.payloadType, s.payload)
+	}
+
+	f.Fuzz(func(t *testing.T, payloadType, payload string) {
+		pae, body, err := decodePAE(payloadType, payload)
+		wantBody, wantErr := b64Decode(payload)
+		if (err != nil) != (wantErr != nil) {
+			t.Fatalf("decodePAE err = %v, b64Decode err = %v", err, wantErr)
+		}
+		if err != nil {
+			if err.Error() != wantErr.Error() || pae != nil || body != nil {
+				t.Fatalf("decodePAE = (%q, %q, %v), want (nil, nil, %v)", pae, body, err, wantErr)
+			}
+			return
+		}
+		if !bytes.Equal(body, wantBody) {
+			t.Fatalf("body = %q, want %q", body, wantBody)
+		}
+		if want := PAE(payloadType, wantBody); !bytes.Equal(pae, want) {
+			t.Fatalf("pae = %q, want %q", pae, want)
+		}
+		if cap(pae) != len(pae) || cap(body) != len(body) {
+			t.Fatalf("len/cap mismatch: pae %d/%d, body %d/%d", len(pae), cap(pae), len(body), cap(body))
+		}
+		if len(body) > 0 && &pae[len(pae)-len(body)] != &body[0] {
+			t.Fatal("body does not alias the tail of pae")
+		}
+	})
 }
 
 type interceptSignerVerifier struct {

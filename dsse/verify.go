@@ -30,7 +30,8 @@ func (ev *EnvelopeVerifier) Verify(ctx context.Context, e *Envelope) ([]Accepted
 
 // VerifyAndDecode behaves identically to Verify but also returns the decoded
 // envelope payload, allowing callers who need the payload bytes (e.g., for
-// hashing or further parsing) to avoid a second base64 decode.
+// hashing or further parsing) to avoid a second base64 decode. The returned
+// payload shares memory with the data passed to each Verifier's Verify method.
 func (ev *EnvelopeVerifier) VerifyAndDecode(ctx context.Context, e *Envelope) ([]AcceptedKey, []byte, error) {
 	if e == nil {
 		return nil, nil, errors.New("cannot verify a nil envelope")
@@ -40,13 +41,12 @@ func (ev *EnvelopeVerifier) VerifyAndDecode(ctx context.Context, e *Envelope) ([
 		return nil, nil, ErrNoSignature
 	}
 
-	// Decode payload (i.e serialized body)
-	body, err := e.DecodeB64Payload()
+	// Decode payload (i.e serialized body) and generate
+	// PAE(payloadtype, serialized body) in a single buffer.
+	paeEnc, body, err := decodePAE(e.PayloadType, e.Payload)
 	if err != nil {
 		return nil, nil, err
 	}
-	// Generate PAE(payloadtype, serialized body)
-	paeEnc := PAE(e.PayloadType, body)
 
 	// If *any* signature is found to be incorrect, it is skipped
 	var acceptedKeys []AcceptedKey

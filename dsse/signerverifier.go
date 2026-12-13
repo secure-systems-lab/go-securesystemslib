@@ -24,7 +24,7 @@ type Signer interface {
 Verifier verifies a complete message against a signature and key. If the message
 was hashed prior to signature generation, the verifier must perform the same
 steps. If KeyID returns successfully, only signature matching the key ID will be
-verified.
+verified. Verify must not modify data or retain it after returning.
 */
 type Verifier interface {
 	Verify(ctx context.Context, data, sig []byte) error
