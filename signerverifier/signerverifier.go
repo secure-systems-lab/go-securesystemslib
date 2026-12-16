@@ -3,6 +3,7 @@ package signerverifier
 import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/hex"
@@ -21,6 +22,7 @@ var (
 	ErrInvalidPEM                  = errors.New("unable to parse PEM block")
 	ErrNotECDSAKey                 = errors.New("loaded key is not an ECDSA key")
 	ErrNotRSAKey                   = errors.New("loaded key is not an RSA key")
+	ErrNotMLDSAKey                 = errors.New("loaded key is not a ML-DSA key")
 	ErrInvalidKeyLength            = errors.New("key is not of the expected length")
 )
 
@@ -46,7 +48,7 @@ type KeyVal struct {
 }
 
 // LoadKey returns an SSLibKey object when provided a PEM encoded key.
-// Currently, RSA, ED25519, and ECDSA keys are supported.
+// Currently, RSA, ED25519, ECDSA, and ML-DSA keys are supported.
 func LoadKey(keyBytes []byte) (*SSLibKey, error) {
 	pemBlock, rawKey, err := decodeAndParsePEM(keyBytes)
 	if err != nil {
@@ -133,6 +135,35 @@ func LoadKey(keyBytes []byte) (*SSLibKey, error) {
 				Private: strings.TrimSpace(string(generatePEMBlock(pemBlock.Bytes, PrivateKeyPEM))),
 			},
 			Scheme: ECDSAKeyScheme,
+		}
+
+	case *mldsa.PublicKey:
+		pubKeyBytes, err := x509.MarshalPKIXPublicKey(k)
+		if err != nil {
+			return nil, err
+		}
+		key = &SSLibKey{
+			KeyIDHashAlgorithms: KeyIDHashAlgorithms,
+			KeyType:             MLDSAKeyType,
+			KeyVal: KeyVal{
+				Public: strings.TrimSpace(string(generatePEMBlock(pubKeyBytes, PublicKeyPEM))),
+			},
+			Scheme: MLDSAKeyScheme,
+		}
+
+	case *mldsa.PrivateKey:
+		pubKeyBytes, err := x509.MarshalPKIXPublicKey(k.Public())
+		if err != nil {
+			return nil, err
+		}
+		key = &SSLibKey{
+			KeyIDHashAlgorithms: KeyIDHashAlgorithms,
+			KeyType:             MLDSAKeyType,
+			KeyVal: KeyVal{
+				Public:  strings.TrimSpace(string(generatePEMBlock(pubKeyBytes, PublicKeyPEM))),
+				Private: strings.TrimSpace(string(generatePEMBlock(pemBlock.Bytes, PrivateKeyPEM))),
+			},
+			Scheme: MLDSAKeyScheme,
 		}
 
 	default:
