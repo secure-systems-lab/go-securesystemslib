@@ -445,3 +445,48 @@ func TestVerifyMultipleProviderAndEnvelopes(t *testing.T) {
 	assert.Len(t, acceptedKeysNull, 1, "unexpected keys")
 	assert.Equal(t, "null", acceptedKeysNull[0].KeyID, "unexpected keyid")
 }
+
+func TestVerifyDoesNotSkipProviderAfterDuplicateKeyID(t *testing.T) {
+	// p0 and p1 share keyID "K" (e.g. different subkeys of the same main key).
+	// When sig2 verifies against p1, removing p1 shifts p2 ("L") into index 0.
+	// With `range providers` continuing after in-place removal, index 1 jumps
+	// straight to p3 ("M") and silently skips p2 ("L"), failing the threshold.
+	p0 := &stubProvider{keyID: "K", okFor: "sig1"}
+	p1 := &stubProvider{keyID: "K", okFor: "sig2"}
+	p2 := &stubProvider{keyID: "L", okFor: "sig2"}
+	p3 := &stubProvider{keyID: "M", okFor: "never"}
+
+	ev, err := NewMultiEnvelopeVerifier(2, p0, p1, p2, p3)
+	assert.NoError(t, err)
+
+	env := &Envelope{
+		PayloadType: "test",
+		Payload:     "aGVsbG8=",
+		Signatures: []Signature{
+			{Sig: "c2lnMQ=="}, // sig1
+			{Sig: "c2lnMg=="}, // sig2
+		},
+	}
+	accepted, err := ev.Verify(context.Background(), env)
+	assert.NoError(t, err)
+	assert.Len(t, accepted, 2)
+	assert.Equal(t, 1, p2.calls, "expected p2 to be checked exactly once")
+	assert.Equal(t, 0, p3.calls, "expected p3 not to be reached once p2 matches sig2")
+}
+
+type stubProvider struct {
+	keyID string
+	okFor string
+	calls int
+}
+
+func (s *stubProvider) Verify(_ context.Context, _ []byte, sig []byte) error {
+	s.calls++
+	if string(sig) == s.okFor {
+		return nil
+	}
+	return errors.New("bad signature")
+}
+
+func (s *stubProvider) KeyID() (string, error)   { return s.keyID, nil }
+func (s *stubProvider) Public() crypto.PublicKey { return nil }
