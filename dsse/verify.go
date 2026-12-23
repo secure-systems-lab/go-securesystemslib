@@ -63,8 +63,8 @@ func (ev *EnvelopeVerifier) VerifyAndDecode(ctx context.Context, e *Envelope) ([
 		// If provider and signature include key IDs but do not match skip.
 		// If a provider recognizes the key, we exit
 		// the loop and use the result.
-		providers := unverifiedProviders
-		for i, v := range providers {
+		for i := 0; i < len(unverifiedProviders); i++ {
+			v := unverifiedProviders[i]
 			keyID, err := v.KeyID()
 
 			// Verifiers that do not provide a keyid will be generated one using public.
@@ -89,7 +89,8 @@ func (ev *EnvelopeVerifier) VerifyAndDecode(ctx context.Context, e *Envelope) ([
 				KeyID:  keyID,
 				Sig:    s,
 			}
-			unverifiedProviders = removeIndex(providers, i)
+			unverifiedProviders = removeIndex(unverifiedProviders, i)
+			i--
 
 			// See https://github.com/in-toto/in-toto/pull/251
 			if _, ok := usedKeyids[keyID]; ok {
@@ -143,5 +144,7 @@ func SHA256KeyID(pub crypto.PublicKey) (string, error) {
 }
 
 func removeIndex(v []Verifier, index int) []Verifier {
-	return append(v[:index], v[index+1:]...)
+	out := append(v[:index], v[index+1:]...)
+	out[len(out):cap(out)][0] = nil
+	return out
 }
