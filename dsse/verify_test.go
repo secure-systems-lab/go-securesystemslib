@@ -320,6 +320,36 @@ func TestVerifyOneFail(t *testing.T) {
 	assert.Equal(t, acceptedKeys[0].KeyID, "i1", "unexpected keyid")
 }
 
+func TestVerifySkipMismatchingKeyID(t *testing.T) {
+	const payloadType = "http://example.com/HelloWorld"
+	const payload = "hello world"
+
+	s1 := &interceptSignerVerifier{
+		keyID:     "i1",
+		verifyRes: true,
+	}
+	s2 := &interceptSignerVerifier{
+		keyID:     "i2",
+		verifyRes: true,
+	}
+
+	signer, err := NewEnvelopeSigner(s2)
+	assert.Nil(t, err, "unexpected error")
+
+	env, err := signer.SignPayload(t.Context(), payloadType, []byte(payload))
+	assert.Nil(t, err, "sign failed")
+
+	verifier, err := NewEnvelopeVerifier(s1, s2)
+	assert.Nil(t, err, "unexpected error")
+
+	acceptedKeys, err := verifier.Verify(t.Context(), env)
+	assert.Nil(t, err, "unexpected error")
+	assert.False(t, s1.verifyCalled, "mismatched keyID provider should be skipped")
+	assert.True(t, s2.verifyCalled, "matching keyID provider should be called")
+	assert.Len(t, acceptedKeys, 1, "unexpected keys")
+	assert.Equal(t, "i2", acceptedKeys[0].KeyID, "unexpected keyid")
+}
+
 func TestVerifySameKeyID(t *testing.T) {
 	var payloadType = "http://example.com/HelloWorld"
 	var payload = "hello world"
